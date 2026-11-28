@@ -10,27 +10,30 @@
 appliance:
   # min_installed: 1.2.0              # the oldest appliance release that may update directly to this one (leave out: any)
   notes: |                            # plain text, shown in `ginnungagap update --check`
-    Igdrasyl 1.3.5: the design canvas and Add Link offer the real ports (an ESXi VM's adapters are read from ESXi, a switch gets
-    its fixed port names, a VM gets one new adapter), Stage Live Edits uses selection lists, nodes without an instance on ESXi
-    or GNS3 are named before a start, a host profile must name esxi.ip, and a deleted or demoted account loses its access at once.
-    Mimyr 1.0.1: a generated topology has to be one connected network. Mjonyr 1.0.3: a new GNS3 VM gets 8 vCPUs and 16 GB
-    (capped by what the host has), and an interface that matches no port is an error in an incremental link.
+    Igdrasyl 1.3.6: silent failures are now visible. An old allowed_hosts entry is migrated to an explicit ALL and access is
+    fail-closed afterwards, a failed save shows the server's reason, reload_project names the nodes that failed, a corrupt secrets
+    file is kept and reported, a corrupt backend ports file is an error, import and generate polling errors are shown, link
+    conditions are validated, a replaced GNS3 VM name is announced, and the AI generator says why it failed. A notice shows the
+    port names Mjonyr corrected automatically (after add node, add link, import and a staged apply).
+    Mjonyr 1.0.4: automatic interface-name corrections (only-port and same-port-number rules) are recorded and returned to Igdrasyl,
+    and an unmatched name is a clear error that lists the ports. The appliance's Python dependency lower bounds were raised
+    (bcrypt 5.0.0 and others). Mimyr 1.0.2: tree-sitter 0.27.0.
 
 components:
   appliance:
     repo: HTL3R-Xeonis/Ginnungagap-Appliance
-    tag: v1.3.9
+    tag: v1.3.10
   operator:
     repo: HTL3R-Xeonis/Igdrasyl
-    tag: v1.3.5
+    tag: v1.3.6
   builder:
     repo: HTL3R-Xeonis/TopologyBuilder
-    tag: v1.0.3
+    tag: v1.0.4
   template-services:
     repo: HTL3R-Xeonis/Hugyn-and-Munyn
     tag: v1.0.1
   generator:
     repo: HTL3R-Xeonis/Mimyr
-    tag: v1.0.1
+    tag: v1.0.2
   # data_migration: true on a component whose new version changes persistent data in a way the old one can not read
   # (then a rollback also restores the data backup, and the pre-update backup can not be skipped)
