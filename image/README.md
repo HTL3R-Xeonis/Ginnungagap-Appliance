@@ -34,6 +34,17 @@ export ESXI_PASSWORD
   `guestinfo.ginnungagap.hostname` on a VM, and with `--power-on` starts it. Only the key names are printed, never a value
   (the configuration may hold API keys). `--clear` empties every `guestinfo.ginnungagap.*` value on a powered-off VM;
   it needs no configuration file and does not start the VM. Use it after preparation and before exporting a reusable image.
+* `gns3_master_export.py` + `gns3-master-clone-dhcp.sh` - publish the lab's **GNS3 master VM** (static IP) as the store's
+  `gns3-vm` template with **DHCP**. A standalone ESXi cannot clone, so the script shuts the master down, copies its VMX and
+  disks into a work copy (`<master>-export-<time>`), starts the master again, boots the copy once with its NIC disconnected
+  and `guestinfo.ginn.network = dhcp`, waits for the copy to report `guestinfo.ginn.network.done = ok`, shuts it down,
+  exports it, describes it (everything of the previous entry stays, only id, file and size change) and deletes the copy. It
+  refuses to run when the master holds a GNS3 project or when work copies of an earlier run exist. Without `--publish` the
+  `.ova` and `.yml` stay in `--out` and the store is untouched; with `--publish --store-dir <share>` the `.ova` goes into
+  `<share>/GNS3` under a temporary name (hash checked, then renamed), the previous version moves to `GNS3/archive` (its
+  `.yml` as `.yml.disabled`, so the collector lists one version only) and the newest `--keep` archived versions stay. The
+  installer `gns3-master-clone-dhcp.sh` is run once inside the master, as root: it adds the boot unit `ginn-clone-network`,
+  which does nothing unless that guestinfo key says `dhcp`.
 
 ## Example
 
