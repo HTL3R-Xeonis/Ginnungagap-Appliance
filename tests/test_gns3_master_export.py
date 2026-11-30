@@ -166,6 +166,27 @@ def make_store(tmp_path: Path) -> Path:
     return tmp_path / "store"
 
 
+def local_transport(command: str, stdin: Path | None):
+    """Stands in for SSH: runs the very same shell command on this machine."""
+    with stdin.open("rb") if stdin else open(os.devnull, "rb") as handle:
+        done = subprocess.run(
+            ["sh", "-c", command], stdin=handle, capture_output=True, check=False
+        )
+    return done.returncode, done.stdout
+
+
+@pytest.fixture(params=["local", "ssh"])
+def store_of(request):
+    """The same tests run against both kinds of store (the SSH one executes its shell commands locally)."""
+
+    def build(root: Path):
+        if request.param == "local":
+            return gm.LocalStore(root)
+        return gm.SshStore(str(root), local_transport)
+
+    return build
+
+
 def new_version(tmp_path: Path, payload: bytes, label: str):
     import hashlib
 
@@ -194,48 +215,99 @@ def listed_templates(store: Path) -> list[str]:
     return names
 
 
-def test_publishing_replaces_the_live_version_and_archives_the_old_one(tmp_path):
-    store = make_store(tmp_path)
+def test_publishing_replaces_the_live_version_and_archives_the_old_one(
+    tmp_path, store_of
+):
+    root = make_store(tmp_path)
+    store = store_of(root)
     ova, text, entry = new_version(tmp_path, b"new image", "v1")
     gm.publish(ova, text, entry, store, "gns3-vm", keep=3)
-    folder = store / gm.STORE_FOLDER
+    folder = root / gm.STORE_FOLDER
     assert (folder / ova.name).read_bytes() == b"new image"
-    assert listed_templates(store) == ["gns3-vm"]  # one entry, not two
+    assert listed_templates(root) == ["gns3-vm"]  # one entry, not two
     assert (folder / "archive" / PREVIOUS["file"]).read_bytes() == b"old image"
     assert (folder / "archive" / f"GNS3_VM_26.04_{SHA_OLD}.yml.disabled").is_file()
     assert not list(folder.glob(".*.part"))
     live = yaml.safe_load((folder / "GNS3_VM_Master.yml").read_text())
     assert live["templates"][0]["file"] == ova.name
+    found = gm.read_live_template(store, "gns3-vm")
+    assert found is not None and found[1]["file"] == ova.name
+
+
+def test_publishing_the_same_version_again_keeps_its_image(tmp_path, store_of):
+    root = make_store(tmp_path)
+    store = store_of(root)
+    ova, text, entry = new_version(tmp_path, b"new image", "v1")
+    gm.publish(ova, text, entry, store, "gns3-vm", keep=3)
+    gm.publish(ova, text, entry, store, "gns3-vm", keep=3)
+    folder = root / gm.STORE_FOLDER
+    assert (folder / ova.name).read_bytes() == b"new image"
+    assert listed_templates(root) == ["gns3-vm"]
 
 
 def test_the_archive_keeps_the_newest_versions_and_never_touches_foreign_files(
-    tmp_path,
+    tmp_path, store_of
 ):
-    store = make_store(tmp_path)
+    root = make_store(tmp_path)
+    store = store_of(root)
     for index in range(5):
         ova, text, entry = new_version(tmp_path, f"image {index}".encode(), f"v{index}")
         gm.publish(ova, text, entry, store, "gns3-vm", keep=2)
-        os.utime(store / gm.STORE_FOLDER / ova.name, (1000 + index, 1000 + index))
-        for item in (store / gm.STORE_FOLDER / gm.ARCHIVE_FOLDER).glob("*"):
-            os.utime(item, (1000 + index, 1000 + index))
-    archive = store / gm.STORE_FOLDER / gm.ARCHIVE_FOLDER
+        for item in (root / gm.STORE_FOLDER).rglob("*"):
+            if item.is_file():
+                os.utime(item, (1000 + index, 1000 + index))
+    archive = root / gm.STORE_FOLDER / gm.ARCHIVE_FOLDER
     ours = sorted(archive.glob("GNS3_VM_Master_*.ova"))
     assert len(ours) == 2
     assert (archive / PREVIOUS["file"]).is_file()  # the first GNS3 VM stays
     assert len(list(archive.glob("GNS3_VM_Master_*.yml.disabled"))) == 2
-    assert listed_templates(store) == ["gns3-vm"]
+    assert listed_templates(root) == ["gns3-vm"]
 
 
-def test_a_copy_that_does_not_match_leaves_the_store_as_it_was(tmp_path, monkeypatch):
-    store = make_store(tmp_path)
+def test_a_copy_that_does_not_match_leaves_the_store_as_it_was(
+    tmp_path, store_of, monkeypatch
+):
+    root = make_store(tmp_path)
+    store = store_of(root)
     ova, text, entry = new_version(tmp_path, b"new image", "v1")
     monkeypatch.setitem(entry, "id", "C" * 64)
     with pytest.raises(gm.ExportAborted, match="does not match"):
         gm.publish(ova, text, entry, store, "gns3-vm", keep=3)
-    folder = store / gm.STORE_FOLDER
+    folder = root / gm.STORE_FOLDER
     assert sorted(p.name for p in folder.iterdir()) == sorted(
         [PREVIOUS["file"], "GNS3_VM_26.04.yml"]
     )
+
+
+def test_the_ssh_store_quotes_paths_and_reports_a_failing_command(tmp_path):
+    store = gm.SshStore(str(tmp_path / "a store; touch pwned"), local_transport)
+    store.mkdir("GNS3")
+    store.put_text("GNS3/x y.txt", "hello")
+    assert store.read_text("GNS3/x y.txt") == "hello"
+    assert store.listing("GNS3")[0][0] == "x y.txt"
+    assert store.listing("nothing-here") == []
+    assert not (tmp_path / "pwned").exists()
+    with pytest.raises(gm.ExportAborted, match="store command failed"):
+        store.read_text("GNS3/missing")
+
+
+def test_a_result_can_be_published_later_without_an_esxi(tmp_path):
+    root = make_store(tmp_path)
+    ova, text, _ = new_version(tmp_path, b"new image", "v1")
+    (ova.parent / "GNS3_VM_Master.yml").write_text(text, encoding="utf-8")
+    args = gm.argparse.Namespace(
+        publish_from=str(ova.parent),
+        store_dir=str(root),
+        store_ssh=None,
+        ssh_key=None,
+        template_name="gns3-vm",
+        keep=3,
+    )
+    assert gm.publish_existing(args) == 0
+    assert listed_templates(root) == ["gns3-vm"]
+    ova.write_bytes(b"changed afterwards")
+    with pytest.raises(gm.ExportAborted, match="does not match"):
+        gm.publish_existing(args)
 
 
 # ---------- the boot unit ----------
@@ -334,3 +406,21 @@ def test_the_installer_is_valid_shell_and_changes_nothing_without_root():
             ["sh", str(INSTALLER)], capture_output=True, text=True, check=False
         )
         assert result.returncode == 1 and "as root" in result.stderr
+
+
+def test_the_nightly_script_is_valid_shell_and_refuses_to_run_without_a_store(tmp_path):
+    nightly = IMAGE / "gns3-master-nightly.sh"
+    assert subprocess.run(["sh", "-n", str(nightly)], check=False).returncode == 0
+    password = tmp_path / "pw"
+    password.write_text("not-a-real-password\n")
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "GNS3_MASTER_DIR": str(tmp_path / "work"),
+        "ESXI_PASSWORD_FILE": str(password),
+    }
+    result = subprocess.run(
+        ["sh", str(nightly)], capture_output=True, text=True, env=env, check=False
+    )
+    assert result.returncode != 0 and "STORE_SSH" in result.stderr
+    assert "not-a-real-password" not in result.stdout + result.stderr

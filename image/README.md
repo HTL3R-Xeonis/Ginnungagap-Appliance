@@ -45,6 +45,10 @@ export ESXI_PASSWORD
   `.yml` as `.yml.disabled`, so the collector lists one version only) and the newest `--keep` archived versions stay. The
   installer `gns3-master-clone-dhcp.sh` is run once inside the master, as root: it adds the boot unit `ginn-clone-network`,
   which does nothing unless that guestinfo key says `dhcp`.
+  The store can be a folder on the same machine (`--store-dir`) or on the machine that has the share mounted, reached over SSH
+  with plain POSIX tools (`--store-ssh user@host --store-dir /mnt/esxi_templates [--ssh-key K] [--ssh-jump J]`);
+  `--publish-from DIR` publishes the result of an earlier run without an ESXi. `gns3-master-nightly.sh` is the cron wrapper
+  (one run at a time, password from a file, logs kept, the work `.ova` removed after success).
 
 ## Example
 

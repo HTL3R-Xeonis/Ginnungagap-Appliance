@@ -25,8 +25,11 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -149,11 +152,11 @@ def wait_until(
 # ---------- the template description ----------
 
 
-def entry_in(path: Path, name: str) -> dict[str, Any] | None:
-    """The entry for template `name` in the description file `path`; None if there is none or the file is not readable."""
+def entry_in_text(text: str, name: str) -> dict[str, Any] | None:
+    """The entry for template `name` in the text of a description file; None if there is none or the text is not valid."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
         return None
     for entry in data.get("templates", []) if isinstance(data, dict) else []:
         if isinstance(entry, dict) and entry.get("name") == name:
@@ -161,13 +164,12 @@ def entry_in(path: Path, name: str) -> dict[str, Any] | None:
     return None
 
 
-def read_live_template(folder: Path, name: str) -> tuple[Path, dict[str, Any]] | None:
-    """The .yml directly in `folder` that describes template `name`, with its entry; None if there is none."""
-    for path in sorted(folder.glob("*.yml")):
-        entry = entry_in(path, name)
-        if entry is not None:
-            return path, entry
-    return None
+def entry_in(path: Path, name: str) -> dict[str, Any] | None:
+    """The entry for template `name` in the description file `path`; None if there is none or the file is not readable."""
+    try:
+        return entry_in_text(path.read_text(encoding="utf-8"), name)
+    except OSError:
+        return None
 
 
 def new_template_entry(
@@ -212,64 +214,197 @@ def new_template_entry(
 
 
 # ---------- the store ----------
+#
+# The template share is either a folder on this machine (LocalStore) or a folder on another one that is reached over SSH
+# (SshStore: plain POSIX tools there - mkdir, ls, cat, sha256sum, mv, rm - no Python needed). Paths are relative to the
+# store's root, e.g. "GNS3/GNS3_VM_Master.yml".
 
 
-def copy_verified(source: Path, target: Path, expected_sha256: str) -> None:
-    """Copies source to a temporary name next to target, checks the hash, then renames it into place."""
-    part = target.with_name(f".{target.name}.part")
-    try:
-        with source.open("rb") as src, part.open("wb") as dst:
+class LocalStore:
+    def __init__(self, root: Path) -> None:
+        self.root = Path(root)
+
+    def mkdir(self, rel: str) -> None:
+        (self.root / rel).mkdir(parents=True, exist_ok=True)
+
+    def listing(self, rel: str) -> list[tuple[str, float]]:
+        """The visible files in a folder with their modification time; nothing for a folder that does not exist."""
+        folder = self.root / rel
+        if not folder.is_dir():
+            return []
+        return [
+            (path.name, path.stat().st_mtime)
+            for path in sorted(folder.iterdir())
+            if path.is_file() and not path.name.startswith(".")
+        ]
+
+    def read_text(self, rel: str) -> str:
+        return (self.root / rel).read_text(encoding="utf-8")
+
+    def put(self, rel: str, source: Path) -> None:
+        with source.open("rb") as src, (self.root / rel).open("wb") as dst:
             shutil.copyfileobj(src, dst, COPY_CHUNK)
-        if common.sha256_of(part) != expected_sha256.lower():
+
+    def put_text(self, rel: str, text: str) -> None:
+        (self.root / rel).write_text(text, encoding="utf-8")
+
+    def sha256(self, rel: str) -> str:
+        return common.sha256_of(self.root / rel)
+
+    def rename(self, source: str, target: str) -> None:
+        os.replace(self.root / source, self.root / target)
+
+    def remove(self, rel: str) -> None:
+        (self.root / rel).unlink(missing_ok=True)
+
+
+Transport = Callable[[str, Path | None], tuple[int, bytes]]
+
+
+def ssh_transport(
+    target: str, key: str | None = None, jump: str | None = None
+) -> Transport:
+    """Runs a shell command on `target` (user@host) over SSH, optionally feeding a file to its standard input."""
+
+    def run(command: str, stdin: Path | None = None) -> tuple[int, bytes]:
+        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20"]
+        if key:
+            argv += ["-i", key, "-o", "IdentitiesOnly=yes"]
+        if jump:
+            argv += ["-J", jump]
+        argv += [target, command]
+        with stdin.open("rb") if stdin else open(os.devnull, "rb") as handle:
+            done = subprocess.run(argv, stdin=handle, capture_output=True, check=False)
+        return done.returncode, done.stdout
+
+    return run
+
+
+class SshStore:
+    def __init__(self, root: str, transport: Transport) -> None:
+        self.root = root.rstrip("/")
+        self.transport = transport
+
+    def _path(self, rel: str) -> str:
+        return shlex.quote(f"{self.root}/{rel}")
+
+    def _run(self, command: str, stdin: Path | None = None) -> bytes:
+        code, out = self.transport(command, stdin)
+        if code != 0:
             raise ExportAborted(
-                f"the copy {target.name} does not match the source (SHA-256)"
+                f"the store command failed (exit {code}): {command[:80]}"
             )
-        os.replace(part, target)
+        return out
+
+    def mkdir(self, rel: str) -> None:
+        self._run(f"mkdir -p {self._path(rel)}")
+
+    def listing(self, rel: str) -> list[tuple[str, float]]:
+        folder = self._path(rel)
+        out = self._run(
+            f"cd {folder} 2>/dev/null || exit 0; "
+            'for f in *; do [ -f "$f" ] && printf "%s\\t%s\\n" "$(stat -c %Y "$f")" "$f"; done; true'
+        )
+        files = []
+        for line in out.decode("utf-8").splitlines():
+            mtime, _, name = line.partition("\t")
+            if name:
+                files.append((name, float(mtime)))
+        return sorted(files)
+
+    def read_text(self, rel: str) -> str:
+        return self._run(f"cat {self._path(rel)}").decode("utf-8")
+
+    def put(self, rel: str, source: Path) -> None:
+        self._run(f"cat > {self._path(rel)}", source)
+
+    def put_text(self, rel: str, text: str) -> None:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            self.put(rel, Path(handle.name))
+
+    def sha256(self, rel: str) -> str:
+        return self._run(f"sha256sum {self._path(rel)}").decode().split()[0]
+
+    def rename(self, source: str, target: str) -> None:
+        self._run(f"mv -f {self._path(source)} {self._path(target)}")
+
+    def remove(self, rel: str) -> None:
+        self._run(f"rm -f {self._path(rel)}")
+
+
+def read_live_template(store: Any, name: str) -> tuple[str, dict[str, Any]] | None:
+    """The .yml directly in the store's GNS3 folder that describes template `name`: (file name, entry); None if there is none."""
+    for file, _ in store.listing(STORE_FOLDER):
+        if file.endswith(".yml"):
+            entry = entry_in_text(store.read_text(f"{STORE_FOLDER}/{file}"), name)
+            if entry is not None:
+                return file, entry
+    return None
+
+
+def copy_verified(
+    store: Any, source: Path, rel: str, expected_sha256: str, label: str
+) -> None:
+    """Puts source into the store under a temporary name, checks the hash there, then renames it into place."""
+    folder, _, file = rel.rpartition("/")
+    part = f"{folder}/.{file}.part"
+    try:
+        store.put(part, source)
+        if store.sha256(part) != expected_sha256.lower():
+            raise ExportAborted(
+                f"the copy {label} in the store does not match the source (SHA-256)"
+            )
+        store.rename(part, rel)
     finally:
-        part.unlink(missing_ok=True)
+        with contextlib.suppress(ExportAborted):
+            store.remove(part)
 
 
-def archive_current(folder: Path, name: str) -> list[str]:
+def archive_current(store: Any, name: str, keep_file: str) -> list[str]:
     """
-    Moves the live version of template `name` (its .ova and .yml) into folder/archive. The .yml gets the ending .yml.disabled: the
-    collector reads every .yml below the share, an archived description would list the old version a second time.
+    Moves the live version of template `name` (its .ova and .yml) into GNS3/archive, except an .ova that is the new one. The
+    .yml gets the ending .yml.disabled: the collector reads every .yml below the share, an archived description would list the
+    old version a second time.
     """
-    found = read_live_template(folder, name)
+    found = read_live_template(store, name)
     if found is None:
         return []
     yml, entry = found
-    archive = folder / ARCHIVE_FOLDER
-    archive.mkdir(exist_ok=True)
+    archive = f"{STORE_FOLDER}/{ARCHIVE_FOLDER}"
+    store.mkdir(archive)
     moved = []
-    ova = folder / str(entry.get("file", ""))
-    if ova.is_file():
-        os.replace(ova, archive / ova.name)
-        moved.append(ova.name)
-    os.replace(
-        yml, archive / (Path(str(entry.get("file", yml.stem))).stem + DISABLED_SUFFIX)
-    )
-    moved.append(yml.name)
+    old_file = str(entry.get("file", ""))
+    present = {file for file, _ in store.listing(STORE_FOLDER)}
+    if old_file and old_file != keep_file and old_file in present:
+        store.rename(f"{STORE_FOLDER}/{old_file}", f"{archive}/{old_file}")
+        moved.append(old_file)
+    stem = Path(old_file).stem if old_file else Path(yml).stem
+    store.rename(f"{STORE_FOLDER}/{yml}", f"{archive}/{stem}{DISABLED_SUFFIX}")
+    moved.append(yml)
     return moved
 
 
-def prune_archive(folder: Path, keep: int) -> list[str]:
+def prune_archive(store: Any, keep: int) -> list[str]:
     """
     Deletes the oldest archived versions this script made (GNS3_VM_Master_*.ova and their description), keeping the newest
     `keep`. Files it did not make (the first GNS3 VM, anything else) are never touched.
     """
-    archive = folder / ARCHIVE_FOLDER
-    if not archive.is_dir():
-        return []
+    archive = f"{STORE_FOLDER}/{ARCHIVE_FOLDER}"
     ours = sorted(
-        archive.glob(f"{EXPORT_NAME}_*.ova"),
-        key=lambda path: path.stat().st_mtime,
+        (
+            (mtime, file)
+            for file, mtime in store.listing(archive)
+            if file.startswith(f"{EXPORT_NAME}_") and file.endswith(".ova")
+        ),
         reverse=True,
     )
     removed = []
-    for old in ours[keep:]:
-        old.unlink()
-        (archive / (old.stem + DISABLED_SUFFIX)).unlink(missing_ok=True)
-        removed.append(old.name)
+    for _, file in ours[keep:]:
+        store.remove(f"{archive}/{file}")
+        store.remove(f"{archive}/{Path(file).stem}{DISABLED_SUFFIX}")
+        removed.append(file)
     return removed
 
 
@@ -277,24 +412,23 @@ def publish(
     ova: Path,
     yml_text: str,
     entry: dict[str, Any],
-    store_dir: Path,
+    store: Any,
     name: str,
     keep: int,
 ) -> list[str]:
     """
-    Puts the new version into store_dir/GNS3: the .ova under a temporary name first (checked, then renamed), then the old
-    version into the archive, the description last (it is what makes the template appear). Returns what was moved/removed.
+    Puts the new version into the store's GNS3 folder: the .ova under a temporary name first (checked, then renamed), then the
+    old version into the archive, the description last (it is what makes the template appear). Returns what was moved/removed.
     """
-    folder = store_dir / STORE_FOLDER
-    folder.mkdir(exist_ok=True)
-    final_ova = folder / str(entry["file"])
-    copy_verified(ova, final_ova, str(entry["id"]))
-    notes = [f"archived {item}" for item in archive_current(folder, name)]
-    description = folder / f"{EXPORT_NAME}.yml"
-    temporary = folder / f".{description.name}.part"
-    temporary.write_text(yml_text, encoding="utf-8")
-    os.replace(temporary, description)
-    notes += [f"removed {item}" for item in prune_archive(folder, keep)]
+    store.mkdir(STORE_FOLDER)
+    file = str(entry["file"])
+    copy_verified(store, ova, f"{STORE_FOLDER}/{file}", str(entry["id"]), file)
+    notes = [f"archived {item}" for item in archive_current(store, name, file)]
+    description = f"{STORE_FOLDER}/{EXPORT_NAME}.yml"
+    part = f"{STORE_FOLDER}/.{EXPORT_NAME}.yml.part"
+    store.put_text(part, yml_text)
+    store.rename(part, description)
+    notes += [f"removed {item}" for item in prune_archive(store, keep)]
     return notes
 
 
@@ -505,13 +639,60 @@ def leftover_copies(instance: Any, master: str) -> list[str]:
 # ---------- the run ----------
 
 
+def make_store(args: argparse.Namespace) -> Any | None:
+    """The store the options name: a folder on this machine, a folder reached over SSH, or none."""
+    if args.store_ssh:
+        if not args.store_dir:
+            raise ExportAborted(
+                "--store-ssh needs --store-dir (the path on that machine)"
+            )
+        return SshStore(
+            args.store_dir,
+            ssh_transport(
+                args.store_ssh, args.ssh_key, getattr(args, "ssh_jump", None)
+            ),
+        )
+    return LocalStore(Path(args.store_dir)) if args.store_dir else None
+
+
+def publish_existing(args: argparse.Namespace) -> int:
+    """Publishes the result of an earlier run (the .ova and GNS3_VM_Master.yml in --publish-from); needs no ESXi."""
+    store = make_store(args)
+    if store is None:
+        raise ExportAborted(
+            "--publish-from needs --store-dir (and --store-ssh for a remote one)"
+        )
+    folder = Path(args.publish_from)
+    yml = folder / f"{EXPORT_NAME}.yml"
+    entry = entry_in(yml, args.template_name)
+    if entry is None:
+        raise ExportAborted(f"{yml} has no entry for {args.template_name!r}")
+    ova = folder / str(entry["file"])
+    if not ova.is_file():
+        raise ExportAborted(f"{ova} is missing")
+    log(f"checking {ova.name}")
+    if common.sha256_of(ova) != str(entry["id"]).lower():
+        raise ExportAborted(f"{ova.name} does not match the id in its description")
+    for note in publish(
+        ova,
+        yml.read_text(encoding="utf-8"),
+        entry,
+        store,
+        args.template_name,
+        args.keep,
+    ):
+        log(note)
+    log(f"published as template {args.template_name!r}")
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
     common.password_from_env()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    store = Path(args.store_dir) if args.store_dir else None
+    store = make_store(args)
     if args.publish and store is None:
-        raise ExportAborted("--publish needs --store-dir")
+        raise ExportAborted("--publish needs --store-dir or --store-ssh")
 
     instance = common.connect(args.host, args.user, args.port)
     master = common.find_vm(instance, args.vm)
@@ -564,7 +745,7 @@ def run(args: argparse.Namespace) -> int:
     if args.template_from:
         previous = entry_in(Path(args.template_from), args.template_name)
     elif store is not None:
-        found = read_live_template(store / STORE_FOLDER, args.template_name)
+        found = read_live_template(store, args.template_name)
         previous = found[1] if found else None
     entry = new_template_entry(
         previous,
@@ -593,13 +774,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Export the GNS3 master VM as a DHCP template. The password is read from ESXI_PASSWORD only."
     )
-    parser.add_argument("--host", required=True, help="ESXi host (address)")
+    parser.add_argument("--host", help="ESXi host (address)")
     parser.add_argument("--port", type=int, default=443)
     parser.add_argument("--user", default="root")
     parser.add_argument("--vm", default="188-GNS3-Master-VM")
-    parser.add_argument(
-        "--out", required=True, help="work folder for the .ova and .yml"
-    )
+    parser.add_argument("--out", help="work folder for the .ova and .yml")
     parser.add_argument("--network-name", default="Network")
     parser.add_argument("--gns3-url", help="default: http://<the master's address>")
     parser.add_argument("--skip-project-check", action="store_true")
@@ -608,14 +787,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--template-from",
         help="a .yml whose entry for the template name is carried over (default: the live one in --store-dir)",
     )
-    parser.add_argument("--store-dir", help="the template store (the share's mount)")
+    parser.add_argument(
+        "--store-dir",
+        help="the template store: a folder (on --store-ssh's machine if that is given)",
+    )
+    parser.add_argument(
+        "--store-ssh", help="user@host of the machine that has the share mounted"
+    )
+    parser.add_argument("--ssh-key", help="private key for --store-ssh")
+    parser.add_argument("--ssh-jump", help="jump host for --store-ssh (ssh -J)")
+    parser.add_argument(
+        "--publish-from",
+        metavar="DIR",
+        help="publish the result of an earlier run in DIR (no ESXi needed) and stop",
+    )
     parser.add_argument("--publish", action="store_true", help="put it into the store")
     parser.add_argument("--keep", type=int, default=3, help="archived versions to keep")
     parser.add_argument(
         "--keep-copy", action="store_true", help="do not delete the work copy"
     )
     args = parser.parse_args(argv)
+    if not args.publish_from and not (args.host and args.out):
+        parser.error("--host and --out are needed (unless --publish-from is given)")
     try:
+        if args.publish_from:
+            return publish_existing(args)
         return run(args)
     except (ExportAborted, RuntimeError, OSError, ValueError) as exc:
         print(f"aborted: {exc}", file=sys.stderr)
