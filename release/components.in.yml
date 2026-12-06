@@ -10,24 +10,22 @@
 appliance:
   # min_installed: 1.2.0              # the oldest appliance release that may update directly to this one (leave out: any)
   notes: |                            # plain text, shown in `ginnungagap update --check`
-    Igdrasyl 1.4.0: VM screens stay connected (no more refreshing every 20 seconds), fit the window sharply and keep
-    reconnecting; an interface can be added to or removed from a VM in the canvas without a link; adding a node runs as a
-    background job the page follows; accounts can switch off the disruption warnings (shorter texts); unused ESXi port groups
-    are listed under Find Orphans; the gateway no longer blocks on logins and service checks and the node list loads faster; the
-    Images page is hidden where no build machine is set up.
-    Mjonyr 1.1.0: interfaces without a link, port groups of removed nodes and orphans are deleted, the boot-time VLAN service is
-    rewritten after removing a node, a link or orphans, the GNS3 Cloud node keeps no stale port and a VM that already has links
-    can get a new interface or link, remove_link also matches differently written port names, an OVA pull is given up when it
-    makes no progress instead of after a fixed time, and VM lookups take one round trip. Hugyn and Munyn 1.0.2: the template
-    list is parsed only when the file changes. Mimyr is unchanged (1.0.2).
+    Igdrasyl 1.5.0: VM snapshots from the node menu (create with or without memory, revert, delete, snapshot all VMs, optional
+    automatic expiry of old snapshots); a notice when several hosts share one project and a confirmation before a change would
+    import other VMs of it; a faster config push that sends many commands to a VM in one guest call (Linux and Windows, off by
+    default: 20 commands take about 3 s instead of 30 s); a command timeout per device; error markers for Telnet consoles
+    (VPCS, IOS) and a terminal that fits its panel (both off by default); a Resume VM button on the screen of a suspended VM; the
+    time of the last sign-in in the user list; audit log filter and CSV export; push history as CSV; align and distribute nodes;
+    the device list as CSV; many fixes in config push, VM screen and console. Mjonyr (TopologyBuilder) 1.1.0, Hugyn and Munyn
+    1.0.2 and Mimyr 1.0.2 are unchanged.
 
 components:
   appliance:
     repo: HTL3R-Xeonis/Ginnungagap-Appliance
-    tag: v1.4.0
+    tag: v1.5.0
   operator:
     repo: HTL3R-Xeonis/Igdrasyl
-    tag: v1.4.0
+    tag: v1.5.0
   builder:
     repo: HTL3R-Xeonis/TopologyBuilder
     tag: v1.1.0

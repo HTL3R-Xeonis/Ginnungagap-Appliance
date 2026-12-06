@@ -3,7 +3,7 @@
 Runs the Ginnungagap services together on one VM, configured by **one file** (`ginnungagap.yml`). Hosts (an ESXi host and
 its GNS3 VM) are not part of that file: they stay profiles that you create in the app.
 
-**Status: first version, run with Docker.** `smoke/smoke-test.sh` builds every image and runs it against a throw-away project, a
+**Status: release 1.5.0 (`ginnungagap/version.py`), run with Docker.** `smoke/smoke-test.sh` builds every image and runs it against a throw-away project, a
 fake template store and a host that does not exist: each service alone, then all together through the gateway, then the
 operating commands (`status`, `apply` on an unchanged file recreates nothing, `backup`, `restore`) and a switch to self-signed
 TLS. It passes on a Docker host (Docker 29, Compose 5). What it does not cover: an actual OVA import by an ESXi host
@@ -26,6 +26,12 @@ documentation and next to the plain role in the tables of `ginnungagap status`, 
 | **Hugyn and Munyn** | the template services: **Hugyn** is the ESXi side, **Munyn** the GNS3 side | [`HTL3R-Xeonis/Hugyn-and-Munyn`](https://github.com/HTL3R-Xeonis/Hugyn-and-Munyn) (formerly Docker-Server-Files) | `template-services` | Hugyn: `template-esxi`, `collector-esxi`; Munyn: `template-gns3`, `collector-gns3` |
 | **Mimyr** | the generator: LLM topology and configuration drafts | [`HTL3R-Xeonis/Mimyr`](https://github.com/HTL3R-Xeonis/Mimyr) (formerly TopologyGenerator, checkout folder `topology-generator`) | `generator` | `generator` |
 | **Ginnungagap appliance** | the appliance itself: compose project, installer, wizard, image tooling | [`HTL3R-Xeonis/Ginnungagap-Appliance`](https://github.com/HTL3R-Xeonis/Ginnungagap-Appliance) (this repository) | `appliance` | `setup`, `gateway`, `ova-store` and the others of the compose file |
+
+Release 1.5.0 pins (`release/components.in.yml`): Igdrasyl 1.5.0, Mjonyr (TopologyBuilder) 1.1.0, Hugyn and Munyn 1.0.2, Mimyr 1.0.2 and
+the appliance itself 1.5.0 (tag `v1.5.0`).
+
+The export of the lab's GNS3 master VM into the template store (template `gns3-vm`) is not a component and is no longer part of this
+repository: it lives in the private repository `HTL3R-Xeonis/GNS3-Master-Export` (see `image/README.md`).
 
 Two features of the appliance have code names of their own. They are not components, so they have no key and no repository of their own:
 
@@ -113,7 +119,7 @@ python -m ginnungagap restore /var/backups/ginnungagap-backup-20261102-123005 --
   nothing changed and leave the gateway on an old `Caddyfile`. With `appliance.auth` set, `apply` only knows the password's hash,
   so it can not look behind the login: a gateway that answers 401 counts as success (with a note to run `status --user`) as long
   as nothing else is down.
-* `status` prints the appliance release (`Ginnungagap appliance v1.3.0`, from `update/installed.json`, else the program's own
+* `status` prints the appliance release (for example `Ginnungagap appliance v1.5.0`, from `update/installed.json`, else the program's own
   version) as its first line, then the table. The same line heads the text at the VM's console login. It exits non-zero if
   anything is down or degraded, so it can be used from a monitor or a script. Behind a login
   (`appliance.auth`) pass `--user NAME`; the password is asked for or read from `GINNUNGAGAP_PASSWORD`.
@@ -559,12 +565,22 @@ publishes or pushes on its own**.
    the image-builder tooling itself is a separate, root-only signed `self-update`, never part of a build.
 
 The image name follows the appliance release version. The older manual [image procedure](image/README.md) is still available.
-Unsigned RC commissioning (17 offline and 37 acceptance checks, crash recovery and worker reboot) is verified. Signed
-production activation is still blocked: v1.3.7 preparation builds locally while Plan 1 requires exact digest pulls without
-source fallback. Strict `--prebuilt-only` support is implemented and tested locally for v1.3.9; it needs a new signed release and complete
-production qualification. Its factory path explicitly uses `image.install_method: checkouts` for old-base compatibility.
-Worker .183 uses user-approved build .187 and acceptance .185; PAUSE is restored and automatic triggers stay disabled.
+Unsigned RC commissioning (17 offline and 37 acceptance checks, crash recovery and worker reboot) was verified. Strict
+`--prebuilt-only` support (`ginnungagap build-images --prebuilt-only`, and `prepare-image.sh --prebuilt-only`) exists since v1.3.9
+(tag of 2026-11-27); its factory path explicitly uses `image.install_method: checkouts` for old-base compatibility. How far signed
+production activation has come since the status of 27 November 2026 (v1.3.7 preparation built locally while Plan 1 requires exact
+digest pulls without source fallback; worker, addresses, PAUSE and disabled triggers) is written down in `image/build/README.md`; it
+has not been re-checked for release 1.5.0.
 <!-- END releasing -->
+
+## Tests
+
+```bash
+pip install -r requirements-test.txt
+REQUIRE_ALL_TESTS=1 python -m pytest -q       # a missing library fails a test instead of skipping it, as in CI and the release workflow
+```
+
+Last measured run (release 1.4.0, 2026-12-06): 1592 passed. `smoke/smoke-test.sh` and `smoke/update-smoke.sh` are the Docker parts and are not part of that run.
 
 ## Not part of this solution
 
