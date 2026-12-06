@@ -10,28 +10,30 @@
 appliance:
   # min_installed: 1.2.0              # the oldest appliance release that may update directly to this one (leave out: any)
   notes: |                            # plain text, shown in `ginnungagap update --check`
-    Igdrasyl 1.3.6: silent failures are now visible. An old allowed_hosts entry is migrated to an explicit ALL and access is
-    fail-closed afterwards, a failed save shows the server's reason, reload_project names the nodes that failed, a corrupt secrets
-    file is kept and reported, a corrupt backend ports file is an error, import and generate polling errors are shown, link
-    conditions are validated, a replaced GNS3 VM name is announced, and the AI generator says why it failed. A notice shows the
-    port names Mjonyr corrected automatically (after add node, add link, import and a staged apply).
-    Mjonyr 1.0.4: automatic interface-name corrections (only-port and same-port-number rules) are recorded and returned to Igdrasyl,
-    and an unmatched name is a clear error that lists the ports. The appliance's Python dependency lower bounds were raised
-    (bcrypt 5.0.0 and others). Mimyr 1.0.2: tree-sitter 0.27.0.
+    Igdrasyl 1.4.0: VM screens stay connected (no more refreshing every 20 seconds), fit the window sharply and keep
+    reconnecting; an interface can be added to or removed from a VM in the canvas without a link; adding a node runs as a
+    background job the page follows; accounts can switch off the disruption warnings (shorter texts); unused ESXi port groups
+    are listed under Find Orphans; the gateway no longer blocks on logins and service checks and the node list loads faster; the
+    Images page is hidden where no build machine is set up.
+    Mjonyr 1.1.0: interfaces without a link, port groups of removed nodes and orphans are deleted, the boot-time VLAN service is
+    rewritten after removing a node, a link or orphans, the GNS3 Cloud node keeps no stale port and a VM that already has links
+    can get a new interface or link, remove_link also matches differently written port names, an OVA pull is given up when it
+    makes no progress instead of after a fixed time, and VM lookups take one round trip. Hugyn and Munyn 1.0.2: the template
+    list is parsed only when the file changes. Mimyr is unchanged (1.0.2).
 
 components:
   appliance:
     repo: HTL3R-Xeonis/Ginnungagap-Appliance
-    tag: v1.3.10
+    tag: v1.4.0
   operator:
     repo: HTL3R-Xeonis/Igdrasyl
-    tag: v1.3.6
+    tag: v1.4.0
   builder:
     repo: HTL3R-Xeonis/TopologyBuilder
-    tag: v1.0.4
+    tag: v1.1.0
   template-services:
     repo: HTL3R-Xeonis/Hugyn-and-Munyn
-    tag: v1.0.1
+    tag: v1.0.2
   generator:
     repo: HTL3R-Xeonis/Mimyr
     tag: v1.0.2
