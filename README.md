@@ -3,7 +3,7 @@
 Runs the Ginnungagap services together on one VM, configured by **one file** (`ginnungagap.yml`). Hosts (an ESXi host and
 its GNS3 VM) are not part of that file: they stay profiles that you create in the app.
 
-**Status: release 1.5.0 (`ginnungagap/version.py`), run with Docker.** `smoke/smoke-test.sh` builds every image and runs it against a throw-away project, a
+**Status: release 1.5.1 (`ginnungagap/version.py`), run with Docker.** `smoke/smoke-test.sh` builds every image and runs it against a throw-away project, a
 fake template store and a host that does not exist: each service alone, then all together through the gateway, then the
 operating commands (`status`, `apply` on an unchanged file recreates nothing, `backup`, `restore`) and a switch to self-signed
 TLS. It passes on a Docker host (Docker 29, Compose 5). What it does not cover: an actual OVA import by an ESXi host
@@ -27,8 +27,8 @@ documentation and next to the plain role in the tables of `ginnungagap status`, 
 | **Mimyr** | the generator: LLM topology and configuration drafts | [`HTL3R-Xeonis/Mimyr`](https://github.com/HTL3R-Xeonis/Mimyr) (formerly TopologyGenerator, checkout folder `topology-generator`) | `generator` | `generator` |
 | **Ginnungagap appliance** | the appliance itself: compose project, installer, wizard, image tooling | [`HTL3R-Xeonis/Ginnungagap-Appliance`](https://github.com/HTL3R-Xeonis/Ginnungagap-Appliance) (this repository) | `appliance` | `setup`, `gateway`, `ova-store` and the others of the compose file |
 
-Release 1.5.0 pins (`release/components.in.yml`): Igdrasyl 1.5.0, Mjonyr (TopologyBuilder) 1.1.0, Hugyn and Munyn 1.0.2, Mimyr 1.0.2 and
-the appliance itself 1.5.0 (tag `v1.5.0`).
+Release 1.5.1 pins (`release/components.in.yml`): Igdrasyl 1.5.1, Mjonyr (TopologyBuilder) 1.1.0, Hugyn and Munyn 1.0.2, Mimyr 1.0.2 and
+the appliance itself 1.5.1 (tag `v1.5.1`).
 
 The export of the lab's GNS3 master VM into the template store (template `gns3-vm`) is not a component and is no longer part of this
 repository: it lives in the private repository `HTL3R-Xeonis/GNS3-Master-Export` (see `image/README.md`).
@@ -119,7 +119,7 @@ python -m ginnungagap restore /var/backups/ginnungagap-backup-20261102-123005 --
   nothing changed and leave the gateway on an old `Caddyfile`. With `appliance.auth` set, `apply` only knows the password's hash,
   so it can not look behind the login: a gateway that answers 401 counts as success (with a note to run `status --user`) as long
   as nothing else is down.
-* `status` prints the appliance release (for example `Ginnungagap appliance v1.5.0`, from `update/installed.json`, else the program's own
+* `status` prints the appliance release (for example `Ginnungagap appliance v1.5.1`, from `update/installed.json`, else the program's own
   version) as its first line, then the table. The same line heads the text at the VM's console login. It exits non-zero if
   anything is down or degraded, so it can be used from a monitor or a script. Behind a login
   (`appliance.auth`) pass `--user NAME`; the password is asked for or read from `GINNUNGAGAP_PASSWORD`.
@@ -570,7 +570,7 @@ Unsigned RC commissioning (17 offline and 37 acceptance checks, crash recovery a
 (tag of 2026-11-27); its factory path explicitly uses `image.install_method: checkouts` for old-base compatibility. How far signed
 production activation has come since the status of 27 November 2026 (v1.3.7 preparation built locally while Plan 1 requires exact
 digest pulls without source fallback; worker, addresses, PAUSE and disabled triggers) is written down in `image/build/README.md`; it
-has not been re-checked for release 1.5.0.
+has not been re-checked for release 1.5.1.
 <!-- END releasing -->
 
 ## Tests
