@@ -4,7 +4,7 @@
 PyYAML>=6
 pytest>=8
 pyvmomi==9.1.2.0
-fastapi==0.165.0
+fastapi==0.165.2
 httpx==0.29.0
 jsonschema>=4.26.0
 bcrypt>=5.0.0
